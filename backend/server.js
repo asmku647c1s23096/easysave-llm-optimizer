@@ -1,6 +1,7 @@
 import http from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { validateIntakeResult } from './intakeValidation.js'
 
 const envPath = new URL('./.env', import.meta.url)
 if (existsSync(envPath)) {
@@ -101,7 +102,7 @@ function heuristicParse(text) {
     const value = base * multiplier
     return Number.isFinite(value) ? value : fallback
   }
-  const monthlyRequests = numberMatch(/([\d,]+(?:\.\d+)?)\s*(k|m)?\s*(?:requests?|calls?|reqs?)\s*(?:per|a)?\s*(?:month|monthly)?/i, 10000)
+  const monthlyRequests = numberMatch(/([\d,]+(?:\.\d+)?)\s*(k|m)?\s*(?:[\w-]+\s+){0,3}(?:requests?|calls?|reqs?)\s*(?:per|a)?\s*(?:month|monthly)?/i, 10000)
   const inputTokens = numberMatch(/([\d,]+(?:\.\d+)?)\s*(k|m)?\s*(?:input\s*)?tokens?\s*(?:input|prompt)?/i, 1000)
   const outputTokens = numberMatch(/(?:output|completion|response)\s*(?:tokens?\s*)?(?:of|around|avg(?:erage)?)?\s*([\d,]+(?:\.\d+)?)\s*(k|m)?|([\d,]+(?:\.\d+)?)\s*(k|m)?\s*(?:output|completion|response)\s*tokens?/i, 500)
   const task = /cod(e|ing)|developer/i.test(lower) ? 'coding'
@@ -118,7 +119,7 @@ function heuristicParse(text) {
 async function parseWithAI(text) {
   if (!OPENAI_API_KEY) return { ...heuristicParse(text), mode: 'heuristic-fallback', note: 'AI parsing is not configured; please review the extracted values.' }
   await reserveAiBudget()
-  const prompt = `Extract an LLM API workload from the user's description. Return JSON only with monthlyRequests (integer), inputTokens (average input tokens per request, integer), outputTokens (average output tokens per request, integer), task (one of general,coding,reasoning,summarization,classification,extraction,simple-support), and quality (basic,medium,high). Do not invent certainty: use reasonable estimates only when the user implies them and set missing values to 10000 requests, 1000 input tokens, 500 output tokens. User description: ${text}`
+  const prompt = `Extract an LLM API workload from the user's description. Return JSON only with monthlyRequests (integer), inputTokens (average input tokens per request, integer), outputTokens (average output tokens per request, integer), task (one of general,coding,reasoning,summarization,classification,extraction,simple-support), and quality (basic,medium,high). Do not invent certainty. Use defaults only for missing fields: 10000 monthly requests, 1000 input tokens, 500 output tokens. Return inferredFields as an array containing every field you estimated or defaulted, using only monthlyRequests,inputTokens,outputTokens,task,quality. Return an empty array when nothing was inferred. User description: ${text}`
   let actualCost = 0
   try {
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -131,16 +132,7 @@ async function parseWithAI(text) {
     const usage = data.usage || {}
     actualCost = ((usage.prompt_tokens || 0) * 0.15 + (usage.completion_tokens || 0) * 0.60) / 1_000_000
     const parsed = JSON.parse(data.choices?.[0]?.message?.content || '{}')
-    const allowedTasks = ['general', 'coding', 'reasoning', 'summarization', 'classification', 'extraction', 'simple-support']
-    const allowedQuality = ['basic', 'medium', 'high']
-    return {
-      monthlyRequests: Math.max(0, Math.round(Number(parsed.monthlyRequests) || 10000)),
-      inputTokens: Math.max(0, Math.round(Number(parsed.inputTokens) || 1000)),
-      outputTokens: Math.max(0, Math.round(Number(parsed.outputTokens) || 500)),
-      task: allowedTasks.includes(parsed.task) ? parsed.task : 'general',
-      quality: allowedQuality.includes(parsed.quality) ? parsed.quality : 'medium',
-      mode: 'ai',
-    }
+    return validateIntakeResult(parsed)
   } finally {
     await settleAiBudget(actualCost).catch(error => console.error('Could not settle AI usage:', error.message))
   }
@@ -151,7 +143,7 @@ async function sendLeadEmail(lead) {
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ from: FROM_EMAIL, to: [ADMIN_EMAIL], subject: `New EasySave LLM lead: ${lead.name}`, html: `<h2>New lead</h2><p><b>Name:</b> ${html(lead.name)}</p><p><b>Email:</b> ${html(lead.email)}</p><p><b>Company:</b> ${html(lead.company || 'Not provided')}</p><p><b>Use case:</b> ${html(lead.use_case || 'Not provided')}</p>` }),
+    body: JSON.stringify({ from: FROM_EMAIL, to: [ADMIN_EMAIL], subject: `New EasySave LLM lead: ${lead.name}`, html: `<h2>New lead</h2><p><b>Name:</b> ${html(lead.name)}</p><p><b>Email:</b> ${html(lead.email)}</p><p><b>Company:</b> ${html(lead.company || 'Not provided')}</p><p><b>Role:</b> ${html(lead.role || 'Not provided')}</p><p><b>Monthly AI spend:</b> ${html(lead.monthly_spend_band || 'Not provided')}</p><p><b>Use case:</b> ${html(lead.use_case || 'Not provided')}</p>` }),
   })
   if (!response.ok) throw new Error(`Email provider returned ${response.status}`)
   return { sent: true }
@@ -195,7 +187,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/leads') {
       if (!rateLimit(req, res, 'lead', 5, 60 * 60 * 1000)) return
       const body = await readBody(req, 6000)
-      const lead = { name: String(body.name || '').trim().slice(0, 100), email: String(body.email || '').trim().toLowerCase().slice(0, 254), company: String(body.company || '').trim().slice(0, 120), use_case: String(body.useCase || '').trim().slice(0, 1000) }
+      const lead = { name: String(body.name || '').trim().slice(0, 100), email: String(body.email || '').trim().toLowerCase().slice(0, 254), company: String(body.company || '').trim().slice(0, 120), role: String(body.role || '').trim().slice(0, 120), monthly_spend_band: String(body.monthlySpendBand || '').trim().slice(0, 40), use_case: String(body.useCase || '').trim().slice(0, 1000) }
       if (lead.name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) return send(res, 400, { error: 'Please provide a valid name and email address.' })
       await supabase('leads', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(lead) })
       let emailStatus = { sent: false }
@@ -228,6 +220,16 @@ const server = http.createServer(async (req, res) => {
       return share ? send(res, 200, share) : send(res, 404, { error: 'Share not found.' })
     }
 
+    const ogImage = url.pathname.match(/^\/og\/([a-zA-Z0-9_-]{8,32})\.svg$/)
+    if (req.method === 'GET' && ogImage) {
+      const share = await getShare(ogImage[1])
+      if (!share) { res.writeHead(404); return res.end() }
+      const savings = `$${Number(share.monthly_savings).toFixed(2)}`
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#101a31"/><stop offset="1" stop-color="#243b68"/></linearGradient></defs><rect width="1200" height="630" fill="url(#g)"/><text x="84" y="120" fill="#91b5ff" font-family="Arial,sans-serif" font-size="32" font-weight="700">EASYSAVE LLM</text><text x="84" y="245" fill="#ffffff" font-family="Arial,sans-serif" font-size="54" font-weight="700">Estimated monthly savings</text><text x="84" y="410" fill="#48e0b0" font-family="Arial,sans-serif" font-size="112" font-weight="700">${savings}</text><text x="84" y="500" fill="#d5def1" font-family="Arial,sans-serif" font-size="28">${html(share.recommended_model)} · Cost optimization estimate</text></svg>`
+      res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'cache-control': 'public, max-age=300' })
+      return res.end(svg)
+    }
+
     const sharePage = url.pathname.match(/^\/s\/([a-zA-Z0-9_-]{8,32})$/)
     if (req.method === 'GET' && sharePage) {
       const share = await getShare(sharePage[1])
@@ -235,7 +237,7 @@ const server = http.createServer(async (req, res) => {
       const title = 'LLM Cost Optimization Snapshot | EasySave LLM'
       const description = `${share.recommended_model} estimated at $${Number(share.optimized_monthly_cost).toFixed(2)}/month, saving $${Number(share.monthly_savings).toFixed(2)} per month.`
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' })
-      return res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(title)}</title><meta name="description" content="${html(description)}"><meta property="og:type" content="website"><meta property="og:title" content="${html(title)}"><meta property="og:description" content="${html(description)}"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="${html(title)}"><meta name="twitter:description" content="${html(description)}"><meta http-equiv="refresh" content="2;url=${html(APP_ORIGIN)}/?share=${html(share.slug)}"></head><body><main><h1>${html(title)}</h1><p>${html(description)}</p><p><a href="${html(APP_ORIGIN)}/?share=${html(share.slug)}">Open EasySave LLM snapshot</a></p></main></body></html>`)
+      return res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(title)}</title><meta name="description" content="${html(description)}"><meta property="og:type" content="website"><meta property="og:title" content="${html(title)}"><meta property="og:description" content="${html(description)}"><meta property="og:image" content="${html(PUBLIC_API_URL)}/og/${html(share.slug)}.svg"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${html(PUBLIC_API_URL)}/og/${html(share.slug)}.svg"><meta name="twitter:title" content="${html(title)}"><meta name="twitter:description" content="${html(description)}"><meta http-equiv="refresh" content="2;url=${html(APP_ORIGIN)}/?share=${html(share.slug)}"></head><body><main><h1>${html(title)}</h1><p>${html(description)}</p><p><a href="${html(APP_ORIGIN)}/?share=${html(share.slug)}">Open EasySave LLM snapshot</a></p></main></body></html>`)
     }
 
     send(res, 404, { error: 'Route not found.' })

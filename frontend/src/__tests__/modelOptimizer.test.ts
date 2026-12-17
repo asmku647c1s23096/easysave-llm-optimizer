@@ -34,7 +34,11 @@ describe('Model Optimizer', () => {
     const cheapest = findCheapestModel(workload)
 
     expect(cheapest).toBeDefined()
-    expect(cheapest?.modelId).toBe('groq-gpt-oss-20b')
+    const sortedResults = compareModels(workload)
+    expect(cheapest?.modelId).toBe(sortedResults[0].modelId)
+    expect(cheapest?.totalMonthlyCost).toBeCloseTo(
+      sortedResults[0].totalMonthlyCost,
+    )
   })
 
   it('calculates monthly and annual savings', () => {

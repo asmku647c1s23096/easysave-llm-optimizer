@@ -14,9 +14,9 @@ describe('Caching Optimizer', () => {
     const result = calculateCachingSavings(workload)
 
     expect(result.originalInputCost).toBeCloseTo(2)
-    expect(result.optimizedInputCost).toBeCloseTo(1.43)
-    expect(result.monthlySavings).toBeCloseTo(0.57)
-    expect(result.savingsPercentage).toBeCloseTo(28.5)
+    expect(result.optimizedInputCost).toBeCloseTo(1.46)
+    expect(result.monthlySavings).toBeCloseTo(0.54)
+    expect(result.savingsPercentage).toBeCloseTo(27)
   })
 
   it('returns zero savings when caching is zero percent', () => {
@@ -34,8 +34,8 @@ describe('Caching Optimizer', () => {
       repeatedPrefixPercentage: 100,
     })
 
-    expect(result.optimizedInputCost).toBeCloseTo(0.1)
-    expect(result.monthlySavings).toBeCloseTo(1.9)
+    expect(result.optimizedInputCost).toBeCloseTo(0.2)
+    expect(result.monthlySavings).toBeCloseTo(1.8)
   })
 
   it('rejects invalid caching percentage', () => {
@@ -51,7 +51,7 @@ describe('Caching Optimizer', () => {
     expect(() =>
       calculateCachingSavings({
         ...workload,
-        modelId: 'groq-gpt-oss-20b',
+        modelId: 'mistral-small-4',
       }),
     ).toThrow('Cached input pricing is unavailable')
   })

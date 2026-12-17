@@ -1,111 +1,115 @@
 # EasySave LLM — LLM Cost Optimizer
 
-EasySave LLM is a full-stack prototype for estimating LLM workload costs across providers, selecting task- and quality-appropriate models, and exploring cost optimization scenarios.
+EasySave LLM is a full-stack prototype for estimating LLM workload costs, comparing task/quality-filtered model candidates, and exploring optimization scenarios. It keeps cost arithmetic deterministic in TypeScript and uses an optional server-side LLM only to extract structured fields from a plain-English workload description.
 
-## Included capabilities
+## Live deployment
 
-1. **Multi-provider workload costing** — local, versioned pricing catalog for OpenAI, Anthropic, Google Gemini, Mistral, DeepSeek, Groq, and Together AI.
-2. **Plain-English intake** — optional server-side AI parsing with manual form and JSON fallback. If AI credentials or daily budget are unavailable, a local heuristic parser keeps the workflow usable.
-3. **Cost optimization engine** — input/output token cost, quality-aware model routing, prompt caching, batch-eligible workload estimates, and a 20% provider-discount scenario.
-4. **Results dashboard** — current vs optimized cost, top-three model comparison chart, detailed comparison table, CSV export, and locally saved reports.
-5. **Lead capture** — validated lead endpoint, database persistence, request rate limit, and optional Resend email notification. AI intake is protected by a $5/day server-side budget reservation.
-6. **Privacy-safe share pages** — random share slug, public Open Graph/Twitter preview HTML, and an aggregate-only snapshot. Raw prompts, token counts, lead names, and emails are not included in the share record.
+- Frontend: https://easysave-llm-optimizer-1.onrender.com/
+- Backend API (health): https://easysave-llm-optimizer.onrender.com/api/health
+
+These are the deployment URLs shown during the development handoff. Confirm both are still live and correctly connected before submission.
+
+## Features in the current prototype
+
+- Workload form with local draft persistence, manual entry, JSON input, and plain-English intake fallback.
+- Deterministic input/output token cost calculation.
+- Task/quality-aware model candidate filtering and cost comparison.
+- Sequential model-routing, prompt-caching, batch-scenario, and 20% provider-discount estimates to avoid double counting.
+- Monthly and annualized savings estimates, CSV export, and locally saved reports.
+- Lead capture with name/email and optional company, role, monthly spend band, and use case.
+- Aggregate-only share records and generated Open Graph/Twitter SVG preview metadata.
+- Node API rate limits, request-size bounds, server-side credentials, and a Supabase-backed daily AI budget design.
+
+## Screenshots and demo video
+
+Add at least three genuine screenshots (workload intake, results breakdown, and share/report view) to `docs/screenshots/` and link a real demo video here before submission. No screenshots or video are fabricated in this repository handoff.
 
 ## Stack
 
 - Frontend: React, TypeScript, Vite
-- Backend: Node.js built-in HTTP server (no backend npm dependencies)
-- Database: Supabase Postgres via REST API
-- AI intake: OpenAI API (server-side only)
-- Email: Resend API (server-side only)
+- Backend: Node.js built-in HTTP server
+- Database: Supabase Postgres (REST API)
+- AI intake: OpenAI API, server-side only
+- Optional email: Resend
+- CI: GitHub Actions
 
-## Run locally
+## Quick start
 
 Requirements: Node.js 20.6+ and npm.
 
-1. Install frontend dependencies:
+```bash
+# Install frontend dependencies
+npm --prefix frontend ci
 
-   ```bash
-   cd frontend
-   npm install
-   cd ..
-   ```
+# Terminal 1: backend
+cp backend/.env.example backend/.env
+npm run dev
 
-2. Configure the backend:
+# Terminal 2: frontend
+cd frontend
+npm run dev
+```
 
-   ```bash
-   cp backend/.env.example backend/.env
-   ```
-
-   Fill in Supabase URL and service-role key, OpenAI API key, Resend API key, and the frontend/backend origins. Keep `backend/.env` private; never put server keys in a `VITE_` variable.
-
-3. Run the backend in terminal 1:
-
-   ```bash
-   npm run dev
-   ```
-
-4. Run the frontend in terminal 2:
-
-   ```bash
-   cd frontend
-   npm run dev
-   ```
-
-   Open the Vite URL, normally `http://localhost:5173`.
-
-The Vite development server proxies `/api` and `/s` to `http://localhost:8787`.
-
-## Supabase setup
-
-1. Create a Supabase project.
-2. Open SQL Editor and run `backend/schema.sql`.
-3. Copy the project URL and **service-role** key into `backend/.env`.
-4. Keep the service-role key on the backend only. The SQL enables RLS and restricts the AI-budget RPC functions to `service_role`.
+Open `http://localhost:5173`. The Vite dev server proxies `/api` and `/s/` to `http://localhost:8787`.
 
 ## Environment variables
 
-Backend (`backend/.env`):
+Backend `backend/.env`:
 
-- `PORT` — API port (default `8787`).
-- `APP_ORIGIN` — deployed frontend origin allowed by CORS and used for post-preview redirect.
-- `PUBLIC_API_URL` — public backend origin used for share URLs and social previews.
-- `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` — database access.
-- `OPENAI_API_KEY`, optional `AI_INTAKE_MODEL` — AI workload parsing.
-- `RESEND_API_KEY`, `ADMIN_EMAIL`, optional `FROM_EMAIL` — lead notification email.
+- `PORT` (default `8787`)
+- `APP_ORIGIN` (frontend origin)
+- `PUBLIC_API_URL` (backend public origin)
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY` (server-only; never expose in a `VITE_*` variable)
+- `OPENAI_API_KEY` (server-only)
+- `AI_INTAKE_MODEL` (default `gpt-4o-mini`)
+- `RESEND_API_KEY`, `ADMIN_EMAIL`, optional `FROM_EMAIL`
 
-Frontend (`frontend/.env`):
+Frontend build environment:
 
-- `VITE_API_BASE_URL` — deployed backend origin. Leave blank locally to use the Vite proxy.
+- `VITE_API_BASE_URL` — backend origin. Leave blank locally to use the Vite proxy. For the Render static site, set it to the deployed backend service origin, not the static-site URL.
 
-## Validate
+## Supabase setup
+
+Run `backend/schema.sql` in the Supabase SQL editor. It creates the lead, share, and daily AI budget tables and budget RPC functions. Keep Row Level Security enabled and the service-role key only on the backend. The schema includes additive columns for role and monthly spend band.
+
+## Build, tests, lint
 
 ```bash
-npm run build
-npm run test
-npm run lint
+npm --prefix frontend run build
+npm --prefix frontend test
+npm --prefix frontend run lint
+node --check backend/server.js
 ```
 
-## Pricing and assumptions
+CI is configured in `.github/workflows/ci.yml` to run lint, production build/type-check, tests, and backend syntax validation on pushes and pull requests to `main`.
 
-Pricing is a versioned snapshot in `frontend/src/data/pricing.ts`, expressed as USD per 1 million tokens. It is not a live provider pricing feed. Each row links to a provider pricing page and includes a `lastVerified` date; verify exact model availability, token tiers, cache rates, region, and provider terms before production use.
+## Architecture and decisions
 
-The optimization calculation is sequential to avoid double-counting: (1) route to the lowest-cost model matching task and quality, (2) apply estimated prompt-cache savings to the routed model's input tokens, (3) apply the illustrative 50% batch discount only to the remaining batch-eligible share, and (4) apply the 20% provider-discount scenario to the remaining cost. The combined saving is computed once against the current monthly cost. The 50% batch and 20% provider discounts are scenario assumptions, not guarantees from any provider.
+See `ARCHITECTURE.md` for system/data flow, trust boundaries, cost/latency bounds, and a 10k reports/day scale-up plan. Key trade-offs:
 
-The AI budget reserves up to $0.02 per AI intake request and enforces a maximum of $5 per UTC day using the Supabase RPC. The usage cost estimator is intentionally conservative and should be recalibrated to the actual intake model's current price if that model changes.
+1. Deterministic cost arithmetic instead of LLM-generated calculations.
+2. Local report storage for a low-friction MVP; durable lead/share storage through Supabase.
+3. Optional AI intake with a manual fallback.
+4. A planning calculator rather than a live inference proxy/router.
+5. Explicitly labeled cache, batch, and committed-capacity scenarios instead of guaranteed savings claims.
 
-## Deployment outline
+## Pricing and model evidence
 
-- Deploy the backend folder as a Node web service (Render or another Node host), with the environment variables above.
-- Deploy `frontend` as a Vite static site (Vercel, Netlify, Cloudflare Pages, or Render Static Site).
-- Set `VITE_API_BASE_URL` to the backend origin during the frontend build.
-- Set backend `APP_ORIGIN` to the frontend origin and `PUBLIC_API_URL` to the backend origin.
-- Run the Supabase schema before testing lead capture, AI-budget enforcement, or persistent share links.
+`frontend/src/data/pricing.ts` is currently a prototype fixture. Model names, IDs, prices, cached-input rates, and verification dates require row-by-row confirmation. See `PRICING_SOURCES.md` and `MODEL_TIERS.md`. Do not use the demo values for procurement or represent them as verified provider quotes.
 
-## Current limitations to verify before submission
+## Known gaps before assignment submission
 
-- The pricing catalog is static; there is no automatic pricing-feed updater.
-- The AI intake needs a configured OpenAI key and Supabase database to run in AI mode under the $5/day cap; otherwise the manual/JSON/heuristic fallback is used.
-- Lead persistence and durable share links need Supabase credentials; lead email needs Resend credentials.
-- The share preview page is served by the backend. Configure the backend's public URL so social crawlers can fetch its Open Graph/Twitter metadata.
-- This prototype estimates costs from average token counts and does not proxy real LLM inference requests.
+- The current workload UI models one workload line at a time; the assignment asks for multiple workload lines.
+- The parser needs stricter schema validation and explicit inferred-field review in the UI.
+- Verify every exact model ID, provider price, cache rate, batch term, and model-quality claim against current official documentation.
+- Run the full test suite and add API/security tests listed in `TESTS.md`.
+- Configure and verify Supabase, OpenAI, and Resend credentials in Render; confirm the daily cap and persistent lead/share paths.
+- Capture three real screenshots and a demo video.
+- Complete three real customer interviews in `CUSTOMER_CONVERSATIONS.md`; do not invent quotes.
+- Complete the remaining daily entries and personal retrospective answers honestly.
+- Run Lighthouse against the deployed mobile site and record actual scores.
+
+## Deployed URLs and ownership
+
+The candidate owns the project code according to the assignment brief. No deployment, GitHub push, API integration, customer interview, pricing audit, or Lighthouse score should be considered complete solely because this README lists a target or configuration.

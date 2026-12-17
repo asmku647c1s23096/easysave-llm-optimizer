@@ -7,6 +7,9 @@ create table if not exists public.leads (
   created_at timestamptz not null default now()
 );
 
+alter table public.leads add column if not exists role text;
+alter table public.leads add column if not exists monthly_spend_band text;
+
 create index if not exists leads_created_at_idx on public.leads (created_at desc);
 
 create table if not exists public.daily_ai_usage (

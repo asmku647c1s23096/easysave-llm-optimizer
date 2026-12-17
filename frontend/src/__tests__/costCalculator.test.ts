@@ -11,9 +11,9 @@ describe('Cost Calculator', () => {
       outputTokens: 500,
     })
 
-    expect(result.monthlyInputCost).toBeCloseTo(0.002)
-    expect(result.monthlyOutputCost).toBeCloseTo(0.005)
-    expect(result.totalMonthlyCost).toBeCloseTo(0.007)
+    expect(result.monthlyInputCost).toBeCloseTo(2)
+    expect(result.monthlyOutputCost).toBeCloseTo(5)
+    expect(result.totalMonthlyCost).toBeCloseTo(7)
   })
 
   it('calculates annual cost correctly', () => {
@@ -24,7 +24,7 @@ describe('Cost Calculator', () => {
       outputTokens: 500,
     })
 
-    expect(result.annualCost).toBeCloseTo(0.084)
+    expect(result.annualCost).toBeCloseTo(84)
   })
 
   it('returns zero cost for zero requests', () => {

@@ -6,7 +6,7 @@ import { compareModels } from './utils/modelOptimizer'
 import { calculateCombinedOptimization } from './utils/combinedOptimizer'
 import { calculateCachingSavings } from './utils/cachingOptimizer'
 import { calculateBatchSavings } from './utils/batchOptimizer'
-import { findCheapestTaskModel } from './utils/qualityOptimizer'
+import { findTaskSuitableModels } from './utils/qualityOptimizer'
 import type { QualityRequirement } from './data/modelCapabilities'
 
 type Section = 'dashboard' | 'analyzer' | 'comparison' | 'reports'
@@ -16,29 +16,40 @@ const money = (value: number) => new Intl.NumberFormat('en-US', { style: 'curren
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ''
 
 function App() {
+  const [initialWorkload] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem('easysave-workload') ?? '{}') as Record<string, string> }
+    catch { return {} }
+  })
   const [section, setSection] = useState<Section>('dashboard')
-  const [requests, setRequests] = useState('100000')
-  const [inputTokens, setInputTokens] = useState('1000')
-  const [outputTokens, setOutputTokens] = useState('500')
-  const [modelId, setModelId] = useState(MODEL_PRICING[0]?.id ?? '')
-  const [task, setTask] = useState<TaskType>('general')
-  const [quality, setQuality] = useState<QualityRequirement>('medium')
-  const [cachePercent, setCachePercent] = useState('30')
-  const [batchPercent, setBatchPercent] = useState('20')
+  const [requests, setRequests] = useState(initialWorkload.requests ?? '100000')
+  const [inputTokens, setInputTokens] = useState(initialWorkload.inputTokens ?? '1000')
+  const [outputTokens, setOutputTokens] = useState(initialWorkload.outputTokens ?? '500')
+  const [modelId, setModelId] = useState(initialWorkload.modelId ?? MODEL_PRICING[0]?.id ?? '')
+  const [task, setTask] = useState<TaskType>(initialWorkload.task as TaskType ?? 'general')
+  const [quality, setQuality] = useState<QualityRequirement>(initialWorkload.quality as QualityRequirement ?? 'medium')
+  const [cachePercent, setCachePercent] = useState(initialWorkload.cachePercent ?? '30')
+  const [batchPercent, setBatchPercent] = useState(initialWorkload.batchPercent ?? '20')
   const [analyzed, setAnalyzed] = useState(false)
   const [error, setError] = useState('')
   const [savedAt, setSavedAt] = useState('')
   const [description, setDescription] = useState('')
-  const [jsonInput, setJsonInput] = useState('{\"monthlyRequests\": 100000, \"inputTokens\": 1000, \"outputTokens\": 500, \"task\": \"general\", \"quality\": \"medium\"}')
+  const [jsonInput, setJsonInput] = useState('{"monthlyRequests": 100000, "inputTokens": 1000, "outputTokens": 500, "task": "general", "quality": "medium"}')
   const [intakeStatus, setIntakeStatus] = useState('')
   const [leadName, setLeadName] = useState('')
   const [leadEmail, setLeadEmail] = useState('')
   const [leadCompany, setLeadCompany] = useState('')
+  const [leadRole, setLeadRole] = useState('')
+  const [leadSpendBand, setLeadSpendBand] = useState('')
   const [leadUseCase, setLeadUseCase] = useState('')
   const [leadStatus, setLeadStatus] = useState('')
   const [shareStatus, setShareStatus] = useState('')
   const [shareUrl, setShareUrl] = useState('')
   const [sharedSnapshot, setSharedSnapshot] = useState<Record<string, unknown> | null>(null)
+
+
+  useEffect(() => {
+    localStorage.setItem('easysave-workload', JSON.stringify({ requests, inputTokens, outputTokens, modelId, task, quality, cachePercent, batchPercent }))
+  }, [requests, inputTokens, outputTokens, modelId, task, quality, cachePercent, batchPercent])
 
   useEffect(() => {
     const shareId = new URLSearchParams(window.location.search).get('share')
@@ -57,19 +68,22 @@ function App() {
     try {
       const current = calculateMonthlyCost({ ...workload, modelId })
       const comparisons = compareModels(workload)
-      const suitable = findCheapestTaskModel(workload, quality, task)
+      const suitableModels = findTaskSuitableModels(workload, quality, task)
+      const suitable = suitableModels[0]
       const currentModel = getModelById(modelId)
       const routedModelId = suitable?.modelId ?? modelId
       const routedModel = getModelById(routedModelId)
       const undiscountedRecommendedCost = suitable?.totalMonthlyCost ?? current.totalMonthlyCost
-      const caching = routedModel?.cachedInputPrice === undefined
+      const caching = !suitable || routedModel?.cachedInputPrice === undefined
         ? { monthlySavings: 0, savingsPercentage: 0, available: false }
         : { ...calculateCachingSavings({ modelId: routedModelId, ...workload, repeatedPrefixPercentage: Number(cachePercent) }), available: true }
       const batchRaw = calculateBatchSavings({ modelId: routedModelId, ...workload, batchEligiblePercentage: Number(batchPercent) })
-      const combined = calculateCombinedOptimization(current.totalMonthlyCost, undiscountedRecommendedCost, caching.monthlySavings, batchRaw, 0.20)
+      const combined = suitable
+        ? calculateCombinedOptimization(current.totalMonthlyCost, undiscountedRecommendedCost, caching.monthlySavings, batchRaw, 0.20)
+        : { routingSavings: 0, cachingSavings: 0, batchSavings: 0, providerDiscountAmount: 0, optimizedMonthlyCost: current.totalMonthlyCost, monthlySavings: 0, savingsPercentage: 0 }
       const batch = { ...batchRaw, monthlySavings: combined.batchSavings, savingsPercentage: undiscountedRecommendedCost === 0 ? 0 : combined.batchSavings / Math.max(0.000001, undiscountedRecommendedCost - combined.cachingSavings) * 100 }
       const savings = { monthlySavings: combined.monthlySavings, savingsPercentage: combined.savingsPercentage }
-      return { current, comparisons, suitable, caching, batch, savings, currentModel, undiscountedRecommendedCost, routingSavings: combined.routingSavings, providerDiscountAmount: combined.providerDiscountAmount, discountedOptimizedCost: combined.optimizedMonthlyCost, providerDiscount: 0.20 }
+      return { current, comparisons, suitable, suitableModels, caching, batch, savings, currentModel, undiscountedRecommendedCost, routingSavings: combined.routingSavings, providerDiscountAmount: combined.providerDiscountAmount, discountedOptimizedCost: combined.optimizedMonthlyCost, providerDiscount: suitable ? 0.20 : 0 }
     } catch (cause) {
       return { error: cause instanceof Error ? cause.message : 'Unable to calculate this workload.' }
     }
@@ -169,7 +183,7 @@ function App() {
     } catch {
       const lower = description.toLowerCase()
       const read = (regex: RegExp, fallback: number) => { const match = lower.match(regex); if (!match) return fallback; const factor = match[2]?.toLowerCase() === 'k' ? 1000 : match[2]?.toLowerCase() === 'm' ? 1000000 : 1; return Number(match[1].replaceAll(',', '')) * factor }
-      const fallback = { monthlyRequests: read(/([\d,.]+)\s*(k|m)?\s*(?:requests?|calls?)/, 10000), inputTokens: read(/([\d,.]+)\s*(k|m)?\s*input\s*tokens?/, 1000), outputTokens: read(/([\d,.]+)\s*(k|m)?\s*output\s*tokens?/, 500), task: /cod(e|ing)/.test(lower) ? 'coding' : /summari[sz]/.test(lower) ? 'summarization' : 'general', quality: /high|complex|accurate/.test(lower) ? 'high' : 'medium' }
+      const fallback = { monthlyRequests: read(/([\d,.]+)\s*(k|m)?\s*(?:[\w-]+\s+){0,3}(?:requests?|calls?)/, 10000), inputTokens: read(/([\d,.]+)\s*(k|m)?\s*input\s*tokens?/, 1000), outputTokens: read(/([\d,.]+)\s*(k|m)?\s*output\s*tokens?/, 500), task: /cod(e|ing)/.test(lower) ? 'coding' : /summari[sz]/.test(lower) ? 'summarization' : 'general', quality: /high|complex|accurate/.test(lower) ? 'high' : 'medium' }
       applyIntake(fallback, 'Local fallback parser used because the API is unreachable. Please review all values.')
     }
   }
@@ -183,11 +197,11 @@ function App() {
     event.preventDefault()
     setLeadStatus('Sending…')
     try {
-      const response = await fetch(`${API_BASE}/api/leads`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: leadName, email: leadEmail, company: leadCompany, useCase: leadUseCase }) })
+      const response = await fetch(`${API_BASE}/api/leads`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: leadName, email: leadEmail, company: leadCompany, role: leadRole, monthlySpendBand: leadSpendBand, useCase: leadUseCase }) })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Lead submission failed.')
       setLeadStatus(data.message || 'Thank you. Your details were submitted.')
-      setLeadName(''); setLeadEmail(''); setLeadCompany(''); setLeadUseCase('')
+      setLeadName(''); setLeadEmail(''); setLeadCompany(''); setLeadRole(''); setLeadSpendBand(''); setLeadUseCase('')
     } catch (cause) { setLeadStatus(cause instanceof Error ? cause.message : 'Unable to submit right now. Please try again later.') }
   }
 
@@ -203,10 +217,10 @@ function App() {
     } catch (cause) { setShareStatus(cause instanceof Error ? cause.message : 'Unable to create a share link. Check the API configuration.') }
   }
 
-  const storedReports = useMemo(() => {
-    try { return JSON.parse(localStorage.getItem('easysave-reports') ?? '[]') as Array<{ createdAt: string; model: string; currentMonthlyCost: number; bestModel: string; estimatedMonthlySavings: number }> }
+  const storedReports = (() => {
+    try { return JSON.parse(localStorage.getItem('easysave-reports' ) ?? '[]') as Array<{ createdAt: string; model: string; currentMonthlyCost: number; bestModel: string; estimatedMonthlySavings: number }> }
     catch { return [] }
-  }, [savedAt, section])
+  })()
 
   const navItems: Array<{ id: Section; icon: string; label: string }> = [
     { id: 'dashboard', icon: '▦', label: 'Dashboard' },
@@ -293,12 +307,17 @@ function App() {
       {result.savings.savingsPercentage.toFixed(1)}% estimated reduction after routing, caching, batching and provider discount.
     </small>
   </article>
+  <article className="result-card">
+    <span>ESTIMATED ANNUAL SAVINGS</span>
+    <strong className="green">{money(result.savings.monthlySavings * 12)}</strong>
+    <small>Simple 12-month projection; assumes workload and pricing remain unchanged.</small>
+  </article>
 </div>
 
               <div className="optimization-breakdown"><div><div className="breakdown-heading"><h3>Optimization opportunities</h3><span>Monthly estimates</span></div><div className="bar-row"><div><b>Prompt caching</b><strong>{result.caching.available ? money(result.caching.monthlySavings) : 'N/A'}</strong></div><div className="meter"><i style={{ width: `${Math.min(100, result.caching.savingsPercentage)}%` }} /></div><small>{result.caching.available ? `${result.caching.savingsPercentage.toFixed(1)}% reduction on input-token cost, assuming the selected repeated-prefix share is cacheable.` : 'Cached-input pricing is not available for this model in the current catalog.'}</small></div><div className="bar-row"><div><b>Batch processing</b><strong>{money(result.batch.monthlySavings)}</strong></div><div className="meter"><i style={{ width: `${Math.min(100, result.batch.savingsPercentage)}%` }} /></div><small>Illustrative 50% discount applied only to the batch-eligible workload share; confirm provider terms before relying on it.</small></div><div className="bar-row"><div><b>Smart model routing</b><strong>{money(result.routingSavings)}</strong></div><small>Estimated savings from routing to the lowest-cost model that meets the selected task and quality.</small></div><div className="bar-row"><div><b>20% provider discount scenario</b><strong>{money(result.providerDiscountAmount)}</strong></div><small>Applied after routing, caching, and batch estimates.</small></div><div className="bar-row total-optimized"><div><b>Combined optimized monthly cost</b><strong>{money(result.discountedOptimizedCost)}</strong></div><small>Sequential calculation: route → cache → batch eligible share → 20% discount. Each saving is applied to the remaining cost, so the same dollars are not counted twice.</small></div></div></div>
-              <div className="top-models"><div className="breakdown-heading"><h3>Top 3 lowest-cost models</h3><span>Before scenario discount</span></div><div className="top-model-chart">{result.comparisons.slice(0, 3).map(model => <div className="chart-row" key={model.modelId}><span>{model.modelName}</span><div className="meter"><i style={{ width: `${Math.max(3, model.totalMonthlyCost / Math.max(...result.comparisons.slice(0, 3).map(item => item.totalMonthlyCost), 0.000001) * 100)}%` }} /></div><b>{money(model.totalMonthlyCost)}</b></div>)}</div>{result.comparisons.slice(0, 3).map((model, index) => <div className="top-model-row" key={model.modelId}><span className="rank">#{index + 1}</span><div><b>{model.modelName}</b><small>{model.provider}</small></div><strong>{money(model.totalMonthlyCost)}<small>/ month</small></strong></div>)}</div>
+              <div className="top-models"><div className="breakdown-heading"><h3>Top 3 task & quality matches</h3><span>Before scenario discount</span></div><div className="top-model-chart">{result.suitableModels.slice(0, 3).map(model => <div className="chart-row" key={model.modelId}><span>{model.modelName}</span><div className="meter"><i style={{ width: `${Math.max(3, model.totalMonthlyCost / Math.max(...result.suitableModels.slice(0, 3).map(item => item.totalMonthlyCost), 0.000001) * 100)}%` }} /></div><b>{money(model.totalMonthlyCost)}</b></div>)}</div>{result.suitableModels.slice(0, 3).map((model, index) => <div className="top-model-row" key={model.modelId}><span className="rank">#{index + 1}</span><div><b>{model.modelName}</b><small>{model.provider}</small></div><strong>{money(model.totalMonthlyCost)}<small>/ month</small></strong></div>)}</div>
               <div className="result-actions"><button className="secondary-btn" onClick={saveReport}>Save report</button><button className="secondary-btn" onClick={downloadReport}>Download CSV ↓</button><button className="secondary-btn" onClick={createShare}>Create share link ↗</button>{savedAt && <span className="saved-note">Saved locally at {savedAt}</span>}</div>{shareStatus && <p className="intake-status">{shareStatus}</p>}{shareUrl && <div className="share-link"><a href={shareUrl} target="_blank" rel="noreferrer">{shareUrl}</a><button className="secondary-btn" onClick={() => navigator.clipboard.writeText(shareUrl)}>Copy link</button></div>}
-              <div className="lead-card"><div><h3>Get an optimization follow-up</h3><p>Leave your contact details to request a personalized review. Your workload prompt is not sent with this form.</p></div><form onSubmit={submitLead}><div className="form-row"><div><label htmlFor="leadName">Name</label><input id="leadName" required minLength={2} value={leadName} onChange={event => setLeadName(event.target.value)} /></div><div><label htmlFor="leadEmail">Work email</label><input id="leadEmail" required type="email" value={leadEmail} onChange={event => setLeadEmail(event.target.value)} /></div></div><label htmlFor="leadCompany">Company (optional)</label><input id="leadCompany" value={leadCompany} onChange={event => setLeadCompany(event.target.value)} /><label htmlFor="leadUseCase">What are you building? (optional)</label><input id="leadUseCase" value={leadUseCase} onChange={event => setLeadUseCase(event.target.value)} /><button className="analyze-btn" type="submit">Request follow-up →</button>{leadStatus && <p className="intake-status">{leadStatus}</p>}</form></div>
+              <div className="lead-card"><div><h3>Get an optimization follow-up</h3><p>Leave your contact details to request a personalized review. Your workload prompt is not sent with this form.</p></div><form onSubmit={submitLead}><div className="form-row"><div><label htmlFor="leadName">Name</label><input id="leadName" required minLength={2} value={leadName} onChange={event => setLeadName(event.target.value)} /></div><div><label htmlFor="leadEmail">Work email</label><input id="leadEmail" required type="email" value={leadEmail} onChange={event => setLeadEmail(event.target.value)} /></div></div><label htmlFor="leadCompany">Company (optional)</label><input id="leadCompany" value={leadCompany} onChange={event => setLeadCompany(event.target.value)} /><label htmlFor="leadRole">Role (optional)</label><input id="leadRole" value={leadRole} onChange={event => setLeadRole(event.target.value)} /><label htmlFor="leadSpendBand">Monthly AI spend (optional)</label><select id="leadSpendBand" value={leadSpendBand} onChange={event => setLeadSpendBand(event.target.value)}><option value="">Prefer not to say</option><option value="Under $100">Under $100</option><option value="$100-$1,000">$100–$1,000</option><option value="$1,000-$5,000">$1,000–$5,000</option><option value="$5,000-$20,000">$5,000–$20,000</option><option value="$20,000+">$20,000+</option></select><label htmlFor="leadUseCase">What are you building? (optional)</label><input id="leadUseCase" value={leadUseCase} onChange={event => setLeadUseCase(event.target.value)} /><button className="analyze-btn" type="submit">Request follow-up →</button>{leadStatus && <p className="intake-status">{leadStatus}</p>}</form></div>
             </section>}
           </> : null}
 
@@ -314,7 +333,7 @@ function App() {
 }
 
 function ModelTable({ rows, currentId }: { rows: ReturnType<typeof compareModels>; currentId: string }) {
-  return <div className="comparison-table"><div className="table-head"><span>MODEL</span><span>PROVIDER</span><span>INPUT / 1M</span><span>OUTPUT / 1M</span><span>MONTHLY COST</span><span>PRICING SOURCE</span></div>{rows.map((row, index) => { const pricing = getModelById(row.modelId); return <div className={`table-row ${row.modelId === currentId ? 'current-row' : ''}`} key={row.modelId}><span><b>{row.modelName}</b>{row.modelId === currentId && <small className="current-label">CURRENT</small>}{index === 0 && <small className="best-label">LOWEST COST</small>}</span><span>{row.provider}</span><span>{money(pricing?.inputPrice ?? 0)}</span><span>{money(pricing?.outputPrice ?? 0)}</span><strong>{money(row.totalMonthlyCost)}</strong><span><a className="source-link" href={pricing?.sourceUrl} target="_blank" rel="noreferrer">Provider page ↗</a><small className="source-date">Checked {pricing?.lastVerified}</small></span></div> })}</div>
+  return <div className="comparison-table"><div className="table-head"><span>MODEL</span><span>PROVIDER</span><span>INPUT / 1M</span><span>OUTPUT / 1M</span><span>MONTHLY COST</span><span>PRICING SOURCE</span></div>{rows.map((row) => { const pricing = getModelById(row.modelId); return <div className={`table-row ${row.modelId === currentId ? 'current-row' : ''}`} key={row.modelId}><span><b>{row.modelName}</b>{row.modelId === currentId && <small className="current-label">CURRENT</small>}</span><span>{row.provider}</span><span>{money(pricing?.inputPrice ?? 0)}</span><span>{money(pricing?.outputPrice ?? 0)}</span><strong>{money(row.totalMonthlyCost)}</strong><span><a className="source-link" href={pricing?.sourceUrl} target="_blank" rel="noreferrer">Provider page ↗</a><small className="source-date">Checked {pricing?.lastVerified}</small></span></div> })}</div>
 }
 
 export default App
