@@ -21,6 +21,15 @@ describe('Combined optimizer', () => {
     expect(result.optimizedMonthlyCost).toBe(0)
   })
 
+  it('reports negative routing impact when the routed model costs more', () => {
+    const batch = calculateBatchSavings({ modelId: 'gpt-6-sol', monthlyRequests: 1, inputTokens: 1, outputTokens: 1, batchEligiblePercentage: 0 })
+    const result = calculateCombinedOptimization(35, 45, 0, batch, 0)
+
+    expect(result.routingSavings).toBe(-10)
+    expect(result.optimizedMonthlyCost).toBe(45)
+    expect(result.monthlySavings).toBe(0)
+  })
+
   it('rejects invalid discount values', () => {
     const batch = calculateBatchSavings({ modelId: 'gpt-6-sol', monthlyRequests: 1, inputTokens: 1, outputTokens: 1, batchEligiblePercentage: 50 })
     expect(() => calculateCombinedOptimization(10, 5, 1, batch, 1.5)).toThrow('Combined optimization values are invalid')

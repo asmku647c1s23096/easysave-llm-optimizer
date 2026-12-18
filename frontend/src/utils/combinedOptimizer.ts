@@ -24,7 +24,7 @@ export function calculateCombinedOptimization(
     throw new Error('Combined optimization values are invalid')
   }
 
-  const routingSavings = Math.max(0, currentMonthlyCost - routedMonthlyCost)
+  const routingSavings = currentMonthlyCost - routedMonthlyCost
   const appliedCachingSavings = Math.min(routedMonthlyCost, cachingSavings)
   const afterCaching = Math.max(0, routedMonthlyCost - appliedCachingSavings)
   const batchSavings = afterCaching * (batch.batchEligiblePercentage / 100) * batch.batchDiscount
