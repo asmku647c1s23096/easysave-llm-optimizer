@@ -4,6 +4,7 @@ import {
   findBestQualityModel,
   findCheapestSuitableModel,
   findCheapestTaskModel,
+  findTaskSuitableModels,
 } from '../utils/qualityOptimizer'
 
 describe('Quality Optimizer', () => {
@@ -40,6 +41,25 @@ describe('Quality Optimizer', () => {
 
     expect(result).toBeDefined()
     expect(result?.modelId).toBe('mistral-large-4')
+  })
+
+  it('excludes basic models for medium general-purpose workloads', () => {
+    const results = findTaskSuitableModels(workload, 'medium', 'general')
+
+    expect(results.length).toBeGreaterThan(0)
+    expect(results.every(model =>
+      !['gpt-6-luna', 'groq-gpt-oss-20b'].includes(model.modelId),
+    )).toBe(true)
+  })
+
+  it('returns task and quality matches in ascending cost order', () => {
+    const results = findTaskSuitableModels(workload, 'medium', 'general')
+
+    for (let i = 1; i < results.length; i++) {
+      expect(results[i].totalMonthlyCost).toBeGreaterThanOrEqual(
+        results[i - 1].totalMonthlyCost,
+      )
+    }
   })
 
   it('returns no model when workload is invalid', () => {
